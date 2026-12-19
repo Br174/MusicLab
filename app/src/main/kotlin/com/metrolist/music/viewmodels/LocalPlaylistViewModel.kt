@@ -20,6 +20,7 @@ import com.metrolist.music.db.entities.PlaylistSong
 import com.metrolist.music.extensions.reversed
 import com.metrolist.music.extensions.toEnum
 import com.metrolist.music.utils.dataStore
+import com.metrolist.music.utils.SyncUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,7 @@ constructor(
     @ApplicationContext context: Context,
     database: MusicDatabase,
     savedStateHandle: SavedStateHandle,
+    syncUtils: SyncUtils,
 ) : ViewModel() {
     val playlistId = savedStateHandle.get<String>("playlistId")!!
     val playlist =
@@ -119,6 +121,11 @@ constructor(
                 }
                 val online = page?.playlist
                 _onlinePlaylist.value = online
+                // The remote header can advertise songs while the local mapping is empty.
+                // Hydrate only empty local playlists; never erase existing local/downloaded items here.
+                if (localPlaylist?.songCount == 0 && (page?.songs?.isNotEmpty() == true || page?.songsContinuation != null)) {
+                    syncUtils.syncPlaylistSuspend(browseId, playlistId)
+                }
             }
         }
     }

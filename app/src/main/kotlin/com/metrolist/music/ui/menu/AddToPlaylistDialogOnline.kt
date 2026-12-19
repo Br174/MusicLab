@@ -37,6 +37,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.metrolist.innertube.YouTube
 import com.metrolist.innertube.models.SongItem
 import com.metrolist.music.LocalDatabase
+import com.metrolist.music.LocalSyncUtils
 import com.metrolist.music.R
 import com.metrolist.music.constants.AddToPlaylistPosition
 import com.metrolist.music.constants.AddToPlaylistPositionKey
@@ -100,9 +101,11 @@ fun AddToPlaylistDialogOnline(
     onProgressStart: (Boolean) -> Unit,
     onPercentageChange: (Int) -> Unit,
     onSongChange: (String) -> Unit = {},
-    viewModel: PlaylistsViewModel = hiltViewModel()
+    viewModel: PlaylistsViewModel = hiltViewModel(),
+    useExactYouTubeIds: Boolean = false,
 ) {
     val database = LocalDatabase.current
+    val syncUtils = LocalSyncUtils.current
     val coroutineScope = rememberCoroutineScope()
     val viewStateMap = remember { mutableStateMapOf<String, ItemsPage?>() }
     val (addToPlaylistPosition) = rememberEnumPreference(
@@ -298,7 +301,6 @@ fun AddToPlaylistDialogOnline(
                     .clickable {
                         selectedPlaylist = playlist
                         coroutineScope.launch(Dispatchers.IO) {
-                            onDismiss()
                             val songsTot = songs.count()
                             if (songsTot == 0) return@launch
                             
@@ -311,6 +313,13 @@ fun AddToPlaylistDialogOnline(
                                     coroutineScope.launch {
                                         semaphore.withPermit {
                                             try {
+                                                if (useExactYouTubeIds) {
+                                                    withContext(Dispatchers.IO) {
+                                                        database.insert(song.toMediaMetadata())
+                                                        resolvedSongIds[index] = song.id
+                                                    }
+                                                    return@withPermit
+                                                }
                                                 var allArtists = ""
                                                 song.artists.forEach { artist ->
                                                     allArtists += " ${URLDecoder.decode(artist.name, StandardCharsets.UTF_8.toString())}"
@@ -347,14 +356,15 @@ fun AddToPlaylistDialogOnline(
                                     }
                                 }
                                 jobs.forEach { it.join() }
-                                database.addSongsToPlaylist(
+                                syncUtils.saveSongsToPlaylist(
                                     playlist,
-                                    resolvedSongIds.filterNotNull().map { it to null },
+                                    resolvedSongIds.filterNotNull(),
                                     prepend = addToPlaylistPosition.prepend,
                                 )
                             } finally {
                                 withContext(Dispatchers.Main) {
                                     onProgressStart(false)
+                                    onDismiss()
                                 }
                             }
                         }
@@ -464,11 +474,11 @@ fun AddToPlaylistDialogOnline(
                     onClick = {
                         showDuplicateDialog = false
                         coroutineScope.launch {
-                            database.addSongsToPlaylist(
+                            syncUtils.saveSongsToPlaylist(
                                 selectedPlaylist!!,
                                 songIds!!.filter {
                                     !duplicates.contains(it)
-                                }.map { it to null },
+                                },
                                 prepend = addToPlaylistPosition.prepend,
                             )
                             onDismiss()
@@ -482,9 +492,9 @@ fun AddToPlaylistDialogOnline(
                     onClick = {
                         showDuplicateDialog = false
                         coroutineScope.launch {
-                            database.addSongsToPlaylist(
+                            syncUtils.saveSongsToPlaylist(
                                 selectedPlaylist!!,
-                                songIds!!.map { it to null },
+                                songIds!!,
                                 prepend = addToPlaylistPosition.prepend,
                             )
                             onDismiss()

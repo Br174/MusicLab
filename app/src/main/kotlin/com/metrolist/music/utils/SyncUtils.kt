@@ -7,6 +7,9 @@
 package com.metrolist.music.utils
 
 import android.content.Context
+import android.widget.Toast
+import com.metrolist.music.R
+import com.metrolist.music.db.entities.Playlist
 import androidx.datastore.preferences.core.edit
 import com.metrolist.innertube.YouTube
 import com.metrolist.innertube.models.AlbumItem
@@ -53,6 +56,8 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -130,6 +135,7 @@ class SyncUtils @Inject constructor(
     private var lastfmSendLikes = false
     private var spotifySyncLikes = false
     private val spotifyMapper by lazy { com.metrolist.music.playback.SpotifyYouTubeMapper(database) }
+    private val playlistSaveLocks = ConcurrentHashMap<String, Mutex>()
     private val playlistsBeingModified = ConcurrentHashMap<String, AtomicInteger>()
     // Tracks songs currently being added to YouTube — browseId → set of songIds
     private val pendingYouTubeAdds = ConcurrentHashMap<String, MutableSet<String>>()
@@ -1755,10 +1761,11 @@ class SyncUtils @Inject constructor(
     }
 
     private suspend fun executeSyncPlaylist(browseId: String, playlistId: String) = withContext(Dispatchers.IO) {
+        if (isPlaylistBeingModified(playlistId)) return@withContext
         Timber.d("syncPlaylist: Starting sync for browseId=$browseId, playlistId=$playlistId")
 
         withRetry {
-            YouTube.playlist(browseId).completed()
+            Result.success(YouTube.playlist(browseId).completed().getOrThrow())
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {
@@ -1789,6 +1796,7 @@ class SyncUtils @Inject constructor(
                         .toSet()
 
                     database.withTransaction {
+                        if (isPlaylistBeingModified(playlistId)) return@withTransaction
                         database.clearPlaylist(playlistId)
                         songs.forEachIndexed { idx, song ->
                             if (database.getSongByIdBlocking(song.id) == null) {
@@ -2085,26 +2093,83 @@ class SyncUtils @Inject constructor(
         }
     }
 
-    fun scheduleAddToPlaylist(
-        browseId: String,
-        playlistId: String,
+    private suspend fun readVerifiedPlaylistRows(browseId: String): List<Pair<String, String?>> {
+        val page = YouTube.playlist(browseId).completed().getOrThrow()
+        // Fail closed on a known non-empty but incompletely decoded response.
+        val advertised = page.playlist.songCountText?.let { label ->
+            Regex("""^\s*([\d.,\s]+)\s+(?:songs?|brani|canzon[ei])\b""", RegexOption.IGNORE_CASE)
+                .find(label)?.groupValues?.get(1)?.filter { it.isDigit() }?.toIntOrNull()
+        }
+        check(advertised == null || page.songs.size >= advertised) { "Incomplete playlist readback" }
+        return page.songs.map { it.id to it.setVideoId }
+    }
+
+    suspend fun saveSongsToPlaylist(
+        targetPlaylist: Playlist,
         songIds: List<String>,
+        prepend: Boolean,
     ) {
         if (songIds.isEmpty()) return
-        markPlaylistModifying(playlistId)
+        val browseId = targetPlaylist.playlist.browseId?.removePrefix("VL")
+        if (browseId == null) {
+            database.addSongsToPlaylist(targetPlaylist, songIds.map { it to null }, prepend)
+            return
+        }
+
+        // Do not insert optimistic rows into a synced playlist. Only a new
+        // occurrence observed in a successful readback counts as saved.
+        markPlaylistModifying(targetPlaylist.id)
         syncScope.launch {
+            var savedCount = 0
             try {
-                songIds.forEach { songId ->
-                    try {
-                        YouTube.addToPlaylist(browseId, songId).getOrThrow()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Timber.e(e, "Failed to add song $songId to playlist $browseId")
+                playlistSaveLocks.getOrPut(browseId) { Mutex() }.withLock {
+                    val eligibleIds = songIds.filter { database.songExistsBlocking(it) }
+                    val baseline = readVerifiedPlaylistRows(browseId)
+                    eligibleIds.forEach { songId ->
+                        try {
+                            YouTube.addToPlaylist(browseId, songId).getOrThrow()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // A transport error may follow a committed write. Never replay it blindly.
+                            Timber.e(e, "YouTube addition not acknowledged; checking readback")
+                        }
                     }
+
+                    var confirmed = emptyList<Pair<String, String?>>()
+                    for (attempt in 0 until 3) {
+                        if (attempt > 0) delay(attempt * 1_500L)
+                        try {
+                            val remote = readVerifiedPlaylistRows(browseId)
+                            confirmed = confirmedPlaylistAdditions(eligibleIds, baseline, remote)
+                            if (confirmed.size == eligibleIds.size) break
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.w(e, "Could not verify YouTube playlist readback")
+                        }
+                    }
+                    val currentSetIds = database.playlistSongs(targetPlaylist.id).first()
+                        .mapNotNull { it.map.setVideoId }.toSet()
+                    database.addSongsToPlaylist(targetPlaylist, confirmed.filter {
+                        it.second == null || it.second !in currentSetIds
+                    }, prepend)
+                    savedCount = confirmed.size
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "YouTube playlist save could not be verified")
             } finally {
-                unmarkPlaylistModifying(playlistId)
+                unmarkPlaylistModifying(targetPlaylist.id)
+            }
+            withContext(Dispatchers.Main) {
+                val message = if (savedCount == songIds.size) {
+                    context.getString(R.string.youtube_playlist_save_confirmed, savedCount)
+                } else {
+                    context.getString(R.string.youtube_playlist_save_unverified, savedCount, songIds.size)
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -2177,5 +2242,30 @@ internal fun localSongIndexesAbsentFromRemote(
             remainingRemote[songId] = remaining - 1
             false
         }
+    }
+}
+
+
+
+// Match new occurrences, not merely video presence; duplicates are intentional.
+internal fun confirmedPlaylistAdditions(
+    requested: List<String>,
+    baseline: List<Pair<String, String?>>,
+    remote: List<Pair<String, String?>>,
+): List<Pair<String, String?>> {
+    val oldByVideo = baseline.groupBy { it.first }
+    val remoteByVideo = remote.groupBy { it.first }
+    val remaining = remoteByVideo.mapValues { (id, rows) ->
+        val old = oldByVideo[id].orEmpty()
+        val delta = (rows.size - old.size).coerceAtLeast(0)
+        val oldKeys = old.mapNotNull { it.second }.toSet()
+        val newKeys = rows.mapNotNull { it.second }.distinct().filter { it !in oldKeys }
+        // If the server omitted old keys, the exact new key cannot be identified safely.
+        val keys = if (old.any { it.second == null }) emptyList() else newKeys
+        MutableList<String?>(delta) { index -> keys.getOrNull(index) }
+    }
+    return requested.mapNotNull { id ->
+        val keys = remaining[id] ?: return@mapNotNull null
+        if (keys.isEmpty()) null else id to keys.removeAt(0)
     }
 }

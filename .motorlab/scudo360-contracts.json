@@ -16,7 +16,8 @@
         "app/src/test/kotlin/com/metrolist/music/ui/component/CoverLab79DocumentarySourcesTest.kt",
         "app/src/test/kotlin/com/metrolist/music/ui/component/CoverLab78PreparationPolicyTest.kt",
         "app/src/test/kotlin/com/metrolist/music/playback/audio/AudioProcessorBufferReuseTest.kt",
-        "app/src/test/kotlin/com/metrolist/music/ui/component/Lab45CoverDedupTest.kt"
+        "app/src/test/kotlin/com/metrolist/music/ui/component/Lab45CoverDedupTest.kt",
+        "app/src/test/kotlin/com/metrolist/music/utils/PlaylistSyncTest.kt"
       ],
       "junitDir": "app/build/test-results/testFossDebugUnitTest",
       "timeoutMs": 1200000
@@ -91,6 +92,20 @@
       ],
       "junitClasses": [
         "com.metrolist.music.ui.component.Lab45CoverDedupTest"
+      ]
+    },
+    {
+      "id": "musiclab.youtube.playlist-persistence",
+      "priority": "P1",
+      "suites": [
+        "musiclab-full-jvm"
+      ],
+      "requiredAt": [
+        "lab",
+        "promotion"
+      ],
+      "junitClasses": [
+        "com.metrolist.music.utils.PlaylistSyncTest"
       ]
     }
   ]

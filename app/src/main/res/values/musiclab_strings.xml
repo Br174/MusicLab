@@ -22,4 +22,6 @@
     <string name="cover_source_whosampled_unavailable">WhoSampled unavailable; showing MusicLab results</string>
     <string name="artist_unavailable">Artist page unavailable for this track</string>
     <string name="album_unavailable">Album page unavailable for this track</string>
+    <string name="youtube_playlist_save_confirmed">Confirmed on YouTube: %1$d track(s).</string>
+    <string name="youtube_playlist_save_unverified">Confirmed on YouTube: %1$d of %2$d tracks. Others not verified.</string>
 </resources>

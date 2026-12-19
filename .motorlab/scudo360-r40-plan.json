@@ -31,6 +31,12 @@
       "contractIds": [
         "musiclab.cover.dedupe"
       ]
+    },
+    {
+      "id": "r72-youtube-playlist-persistence",
+      "contractIds": [
+        "musiclab.youtube.playlist-persistence"
+      ]
     }
   ],
   "baselineCommit": "6b1326745dcee0d5d5068b90efe8b4d274e210b2",

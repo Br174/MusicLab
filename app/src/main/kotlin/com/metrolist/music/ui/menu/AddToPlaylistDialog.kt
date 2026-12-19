@@ -129,14 +129,7 @@ fun AddToPlaylistDialog(
     }
 
     suspend fun addSongsAndSync(targetPlaylist: Playlist, ids: List<String>) {
-        database.addSongsToPlaylist(
-            targetPlaylist,
-            ids.map { it to null },
-            prepend = addToPlaylistPosition.prepend,
-        )
-        targetPlaylist.playlist.browseId?.let { browseId ->
-            syncUtils.scheduleAddToPlaylist(browseId, targetPlaylist.id, ids)
-        }
+        syncUtils.saveSongsToPlaylist(targetPlaylist, ids, prepend = addToPlaylistPosition.prepend)
     }
 
     LaunchedEffect(isVisible, playlists.isEmpty()) {

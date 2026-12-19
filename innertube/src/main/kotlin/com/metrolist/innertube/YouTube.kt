@@ -982,9 +982,26 @@ object YouTube {
                 innerTube
                     .browse(
                         client = WEB_REMIX,
-                        browseId = "VL$playlistId",
+                        browseId = "VL${playlistId.removePrefix("VL")}",
                         setLogin = true,
                     ).body<BrowseResponse>()
+            val singleSections = response.contents?.singleColumnBrowseResultsRenderer?.tabs.orEmpty()
+                .flatMap { it.tabRenderer?.content?.sectionListRenderer?.contents.orEmpty() }
+            val twoSections = response.contents?.twoColumnBrowseResultsRenderer?.secondaryContents
+                ?.sectionListRenderer?.contents.orEmpty()
+            val sections = twoSections + singleSections
+            val playlistShelf = sections.firstNotNullOfOrNull { it.musicPlaylistShelfRenderer }
+                ?: sections.firstNotNullOfOrNull { section ->
+                    section.itemSectionRenderer?.contents?.firstNotNullOfOrNull { it.musicPlaylistShelfRenderer }
+                }
+            val genericShelf = if (playlistShelf == null) {
+                sections.firstNotNullOfOrNull { it.musicShelfRenderer }
+                    ?: sections.firstNotNullOfOrNull { section ->
+                        section.itemSectionRenderer?.contents?.firstNotNullOfOrNull { it.musicShelfRenderer }
+                    }
+            } else null
+            val shelfContents = playlistShelf?.contents ?: genericShelf?.contents
+            val shelfContinuations = playlistShelf?.continuations ?: genericShelf?.continuations
             val base =
                 response.contents
                     ?.twoColumnBrowseResultsRenderer
@@ -1108,69 +1125,9 @@ object YouTube {
                         description = description,
                         authorAvatarUrl = authorAvatarUrl,
                     ),
-                songs = run {
-                    val twoColShelf =
-                        response.contents
-                            ?.twoColumnBrowseResultsRenderer
-                            ?.secondaryContents
-                            ?.sectionListRenderer
-                            ?.contents
-                            ?.firstOrNull()
-                    val twoColContents =
-                        twoColShelf?.musicPlaylistShelfRenderer?.contents
-                            ?: twoColShelf?.musicShelfRenderer?.contents
-                    val singleColShelf =
-                        response.contents
-                            ?.singleColumnBrowseResultsRenderer
-                            ?.tabs
-                            ?.firstOrNull()
-                            ?.tabRenderer
-                            ?.content
-                            ?.sectionListRenderer
-                            ?.contents
-                            ?.firstOrNull()
-                    val singleColContents =
-                        singleColShelf?.musicPlaylistShelfRenderer?.contents
-                            ?: singleColShelf?.musicShelfRenderer?.contents
-                    (twoColContents ?: singleColContents)
-                        ?.getItems()
-                        ?.mapNotNull { PlaylistPage.fromMusicResponsiveListItemRenderer(it) }
-                        ?: emptyList()
-                },
-                songsContinuation = run {
-                    val twoColShelf =
-                        response.contents
-                            ?.twoColumnBrowseResultsRenderer
-                            ?.secondaryContents
-                            ?.sectionListRenderer
-                            ?.contents
-                            ?.firstOrNull()
-                    val twoColContents =
-                        twoColShelf?.musicPlaylistShelfRenderer?.contents
-                            ?: twoColShelf?.musicShelfRenderer?.contents
-                    val twoColContinuations =
-                        twoColShelf?.musicPlaylistShelfRenderer?.continuations
-                            ?: twoColShelf?.musicShelfRenderer?.continuations
-                    val singleColShelf =
-                        response.contents
-                            ?.singleColumnBrowseResultsRenderer
-                            ?.tabs
-                            ?.firstOrNull()
-                            ?.tabRenderer
-                            ?.content
-                            ?.sectionListRenderer
-                            ?.contents
-                            ?.firstOrNull()
-                    val singleColContents =
-                        singleColShelf?.musicPlaylistShelfRenderer?.contents
-                            ?: singleColShelf?.musicShelfRenderer?.contents
-                    val singleColContinuations =
-                        singleColShelf?.musicPlaylistShelfRenderer?.continuations
-                            ?: singleColShelf?.musicShelfRenderer?.continuations
-                    val mergedContents = twoColContents ?: singleColContents
-                    val mergedContinuations = twoColContinuations ?: singleColContinuations
-                    mergedContents?.getContinuation() ?: mergedContinuations?.getContinuation()
-                },
+                songs = shelfContents?.getItems()
+                    ?.mapNotNull { PlaylistPage.fromMusicResponsiveListItemRenderer(it) }.orEmpty(),
+                songsContinuation = shelfContents?.getContinuation() ?: shelfContinuations?.getContinuation(),
                 continuation =
                     response.contents
                         ?.twoColumnBrowseResultsRenderer

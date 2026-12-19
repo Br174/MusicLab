@@ -122,8 +122,9 @@ fun YouTubeSelectionSongMenu(
 
     AddToPlaylistDialogOnline(
         isVisible = showChoosePlaylistDialog,
+        useExactYouTubeIds = true,
         songs =
-            remember {
+            remember(songSelection.toList()) {
                 songSelection
                     .map { song ->
                         // Convert SongItem to Song entity
