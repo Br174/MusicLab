@@ -15,6 +15,7 @@ on:
       - "MOTORLAB_PROJECT_HOOK.txt"
       - ".codex/hooks/motorlab_boot.py"
       - ".codex/hooks/motorlab_pollicino.py"
+      - ".github/workflows/motorlab-feedback-oidc.yml"
       # Control-only workflow maintenance is already validated by its PR gate.
       - ".github/workflows/build.yml"
       - ".github/workflows/build_quick.yml"
